@@ -122,6 +122,9 @@ const same = (a, b) => a && b && a.lat === b.lat && a.lon === b.lon;
 const native = window.FairweatherApp;
 const tellWidgets = wx => native?.updateWidgets(current ? JSON.stringify({ name: current.name, lat: current.lat, lon: current.lon, f: fahrenheit }) : '', wx ? JSON.stringify(wx) : '');
 const cacheKey = p => `wx.${p.lat},${p.lon}`;
+// The rain meter's 15-minute data is an extra: if the service rejects it, still show the forecast.
+const forecast = url => getJSON(url + '&minutely_15=precipitation&past_minutely_15=1&forecast_minutely_15=12')
+  .catch(e => { if (e.message === 'HTTP 400') return getJSON(url); throw e; });
 async function load(place, quiet) {
   const id = ++loadId;
   current = place; store.set('current', place); tellWidgets();
@@ -134,8 +137,8 @@ async function load(place, quiet) {
   const at = `latitude=${place.lat}&longitude=${place.lon}&timezone=auto`;
   try {
     const [wx, air] = await Promise.all([
-      getJSON(`${API}?${at}&forecast_days=10&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m`
-        + '&hourly=temperature_2m,weather_code,precipitation_probability,is_day,visibility,dew_point_2m,uv_index'
+      forecast(`${API}?${at}&forecast_days=10&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m`
+        + '&hourly=temperature_2m,weather_code,precipitation_probability,precipitation,is_day,visibility,dew_point_2m,uv_index'
         + '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max'),
       getJSON(`https://air-quality-api.open-meteo.com/v1/air-quality?${at}&current=us_aqi`).catch(() => null),
     ]);
@@ -161,7 +164,19 @@ const hourIndex = wx => Math.max(0, wx.hourly.time.findLastIndex(h => T(h) <= no
 // Sample mode only: [label, weather code, daytime]
 const LOOKS = [['Sunny', 0, 1], ['Partly cloudy', 2, 1], ['Overcast', 3, 1], ['Rain', 63, 1], ['Heavy rain', 65, 1], ['Storm', 95, 0], ['Snow', 73, 1], ['Fog', 45, 1], ['Clear night', 0, 0]];
 let look = 1;
-function setLook(i) { look = i; Object.assign(state.wx.current, { weather_code: LOOKS[i][1], is_day: LOOKS[i][2] }); render(); }
+function setLook(i) { look = i; Object.assign(state.wx.current, { weather_code: LOOKS[i][1], is_day: LOOKS[i][2] }); sampleRain(LOOKS[i][1]); render(); }
+// Gives the rain meter something believable for the previewed weather, in mm per 15 minutes.
+function sampleRain(code) {
+  const wx = state.wx, now = nowIn(wx), q = Math.floor(now / 9e5) * 9e5, k = kind(code);
+  const peak = { 65: 2.6, 95: 4.5, 73: .4, 63: .9 }[code] || 0;
+  const h = hourIndex(wx);
+  wx.hourly.precipitation = wx.hourly.time.map((_, i) => i <= h ? 0 : i < h + 7 ? +(peak * 4 * (.7 + .3 * Math.sin(i))).toFixed(1) : i > h + 12 && i < h + 16 ? 1.2 : 0);
+  wx.minutely_15 = { time: [], precipitation: [] };
+  for (let i = -1; i < 12; i++) {
+    wx.minutely_15.time.push(new Date(q + i * 9e5).toISOString().slice(0, 16));
+    wx.minutely_15.precipitation.push(k === 'partly' ? [0, 0, 0, 0, .25, .5, .4, .2][i + 1] || 0 : peak * (.75 + .25 * Math.sin(i * 1.3)));
+  }
+}
 function render() {
   if (!state) return;
   const { wx, place, aqi } = state, c = wx.current, D = wx.daily, H = wx.hourly, t = todayIndex(wx), h = hourIndex(wx);
@@ -198,6 +213,7 @@ function render() {
     <section class="card full days"><h2>${idx.length}-day forecast</h2>${days}</section>${tiles(wx, t, h, aqi)}</div>
     <footer>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></footer>`;
   $('.hours').scrollLeft = scroll;
+  if ($('#rain').open) $('#rainBody').innerHTML = rainSheet(wx);
   if ($('.looks')) $('.looks').scrollLeft = lookScroll;
 }
 
@@ -215,6 +231,67 @@ function dayDetail(wx, i) {
     <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="14" x2="306" y1="0" y2="0">${stops}</linearGradient></defs>
     <path d="${line}" fill="none" stroke="url(#g)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>${mark(v.indexOf(hi))}${mark(v.indexOf(lo))}${ticks}</svg>
     <p>${WORDS[D.weather_code[i]] || ''}. ${D.precipitation_sum[i] > 0 ? rain(D.precipitation_sum[i]) + ' of precipitation expected.' : 'No precipitation expected.'} Sunrise ${clock(T(D.sunrise[i]))}, sunset ${clock(T(D.sunset[i]))}.</p></div>`;
+}
+
+/* ---------- rain meter ---------- */
+// Rates in mm per hour. Light, moderate and heavy each get a third of the height,
+// so drizzle is still visible and a downpour still fits.
+const BANDS = [0, 2.5, 7.6, 30];
+const WET = 0.1;
+function level(r) {
+  if (r < WET) return 0;
+  const i = r < BANDS[1] ? 0 : r < BANDS[2] ? 1 : 2;
+  return Math.min(1, (i + (r - BANDS[i]) / (BANDS[i + 1] - BANDS[i])) / 3);
+}
+// 60 one-minute rates, or null when the forecast doesn't reach. Each 15-minute total
+// covers the time before its stamp, so its rate belongs to the middle of that slot.
+function nextHour(wx, now) {
+  const m = wx.minutely_15;
+  if (!m?.time) return null;
+  const pts = m.time.map((s, i) => [T(s) - 7.5 * 60e3, m.precipitation[i]]).filter(p => p[1] != null).map(p => [p[0], p[1] * 4]);
+  const out = [];
+  for (let i = 0; i < 60; i++) {
+    const at = now + i * 60e3, k = pts.findIndex(p => p[0] >= at);
+    if (k < 1) return null;
+    const [a, b] = [pts[k - 1], pts[k]];
+    out.push(a[1] + (b[1] - a[1]) * (at - a[0]) / (b[0] - a[0]));
+  }
+  return out;
+}
+function rainWords(r, noun) {
+  const wet = r.map(v => v >= WET), about = i => i < 3 ? 'in a few minutes' : `in about ${Math.max(5, Math.round(i / 5) * 5)} minutes`;
+  if (!wet.includes(true)) return `No ${noun.toLowerCase()} expected in the next hour`;
+  if (!wet.includes(false)) return `${noun} for the next hour`;
+  if (wet[0]) { const stop = wet.indexOf(false); return `${noun} stopping ${about(stop)}${wet.indexOf(true, stop) > 0 ? ', then starting again' : ''}`; }
+  const go = wet.indexOf(true), end = wet.indexOf(false, go);
+  return `${noun} starting ${about(go)}${end > 0 ? `, lasting about ${Math.max(5, Math.round((end - go) / 5) * 5)} minutes` : ''}`;
+}
+function rainSheet(wx) {
+  const H = wx.hourly, now = nowIn(wx), h = hourIndex(wx), r = nextHour(wx, now), snow = kind(wx.current.weather_code) === 'snow', noun = snow ? 'Snow' : 'Rain';
+  const X = 2, W = 296, top = 8, base = 128, tall = base - top;
+  const defs = '<defs><linearGradient id="wet" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="128" y2="8"><stop stop-color="#7fe3e0"/><stop offset=".45" stop-color="#4aa8f5"/><stop offset="1" stop-color="#a884ff"/></linearGradient></defs>';
+  const grid = ['Light', 'Moderate', 'Heavy'].map((n, i) => { const y = base - tall * (i + 1) / 3; return `<path d="M${X} ${y}H${X + W}" stroke="#fff" stroke-opacity=".22"/><text x="${X + W + 6}" y="${y + tall / 6 + 4}" opacity=".8">${n}</text>`; }).join('');
+  const floor = `<path d="M${X} ${base}H${X + W}" stroke="#fff" stroke-opacity=".5"/>`;
+  let first;
+  if (r) {
+    const step = W / 60, bars = r.map((v, i) => { const y = Math.max(3, level(v) * tall); return v < WET ? '' : `<rect x="${X + i * step + 1}" y="${base - y}" width="${step - 2.2}" height="${y}" rx="1.8"/>`; }).join('');
+    let ticks = `<text x="${X}" y="148" font-weight="700">Now</text>`;
+    for (let i = 1; i < 60; i++) {
+      const at = Math.floor(now / 60e3) * 60e3 + i * 60e3, x = X + i * step;
+      if (at % (15 * 60e3) === 0) ticks += `<path d="M${x} ${base}v5" stroke="#fff"/>${i > 9 ? `<text x="${x}" y="148" text-anchor="middle" opacity=".85">${clock(at)}</text>` : ''}`;
+    }
+    first = `<p class="say">${rainWords(r, noun)}</p><svg class="meter" viewBox="0 0 360 154" fill="#fff" font-size="12" role="img" aria-label="${noun} intensity over the next hour, peak ${rain(Math.max(...r))} per hour">${defs}<g fill="url(#wet)">${bars}</g>${grid}${floor}${ticks}</svg>`;
+  } else first = '<p class="say">The next-hour forecast isn’t available right now</p>';
+
+  let later = '';
+  if (H.precipitation) {
+    const v = H.precipitation.slice(h + 1, h + 25).map(x => x ?? 0), step = W / 24, sum = v.reduce((a, b) => a + b, 0);
+    // Hourly totals share the scale above: millimetres in an hour are millimetres per hour.
+    const bars = v.map((x, i) => x < WET ? '' : `<rect x="${X + i * step + 2}" y="${base - Math.max(3, level(x) * tall)}" width="${step - 4}" height="${Math.max(3, level(x) * tall)}" rx="3"/>`).join('');
+    const ticks = [0, 6, 12, 18].map(i => `<text x="${X + i * step}" y="148" opacity=".85">${fmt(T(H.time[h]) + i * 36e5, { hour: 'numeric' })}</text>`).join('');
+    later = `<h3>Next 24 hours: ${sum < WET ? 'dry' : `${rain(sum)} in total`}</h3>${sum < WET ? '' : `<svg class="meter" viewBox="0 0 360 154" fill="#fff" font-size="12" role="img" aria-label="Hourly precipitation, ${rain(sum)} in total">${defs}<g fill="url(#wet)">${bars}</g>${grid}${floor}${ticks}</svg>`}`;
+  }
+  return `${first}${later}<p class="fine">${state.sample ? 'Sample data, not real weather. ' : ''}The next hour is estimated from 15-minute forecast steps, not live radar.</p>`;
 }
 
 function tiles(wx, t, h, aqi) {
@@ -236,7 +313,7 @@ function tiles(wx, t, h, aqi) {
   out.push(tile(nextSun[0], `<div class="big">${clock(nextSun[1])}</div><svg width="130" height="60" viewBox="0 0 130 60" aria-hidden="true"><path d="M13 52A52 46 0 0 1 117 52" fill="none" stroke="#ffd98a" stroke-opacity=".7" stroke-width="3"/>
     <path d="M2 52H128" stroke="#fff" stroke-opacity=".5" stroke-width="2"/>${up ? `<circle cx="${65 + 52 * Math.cos(a)}" cy="${52 - 46 * Math.sin(a)}" r="7" fill="#ffd65c"/>` : ''}</svg><p>${nextSun[2]} ${clock(nextSun[3])}</p>`));
   out.push(tile('Feels like', `<div class="big">${deg(c.apparent_temperature)}</div><p>${Math.abs(feel) < 2 ? 'Close to the actual temperature' : feel > 0 ? `${feel}° warmer than the actual temperature` : `${-feel}° colder than the actual temperature`}</p>`));
-  out.push(tile('Precipitation', `<div class="big">${rain(D.precipitation_sum[t] ?? 0)}</div><p>Total for today. Tomorrow: ${rain(D.precipitation_sum[t + 1] ?? 0)}</p>`));
+  out.push(`<button class="card tile tap" data-do="rain" aria-haspopup="dialog"><span class="h">Precipitation</span><span class="big">${rain(D.precipitation_sum[t] ?? 0)}</span><span class="p">Total for today. Tomorrow: ${rain(D.precipitation_sum[t + 1] ?? 0)}<b>See the next hour</b></span></button>`);
   out.push(tile('Humidity', `<div class="big">${Math.round(c.relative_humidity_2m)}%</div><p>The dew point is ${deg(H.dew_point_2m[h])}</p>`));
   out.push(vis != null ? tile('Visibility', `<div class="big">${fahrenheit ? Math.round(vis / 1609) + ' <small>mi</small>' : (vis < 10000 ? (vis / 1000).toFixed(1) : Math.round(vis / 1000)) + ' <small>km</small>'}</div><p>${vis >= 10000 ? 'Clear view' : vis >= 4000 ? 'Some haze' : 'Poor visibility'}</p>`)
     : '');
@@ -297,6 +374,8 @@ $('#results').addEventListener('click', e => {
   }
 });
 $('#openPlaces').onclick = openPlaces;
+$('#closeRain').onclick = () => $('#rain').close();
+$('#rain').onclick = e => { if (e.target === $('#rain')) $('#rain').close(); };
 $('#closePlaces').onclick = () => $('#places').close();
 $('#locate').onclick = locate;
 $('#unit').onclick = () => { fahrenheit = !fahrenheit; store.set('f', fahrenheit); tellWidgets(); $('#unit').textContent = fahrenheit ? '°F' : '°C'; render(); };
@@ -305,6 +384,7 @@ $('#app').addEventListener('click', e => {
   if (day) { const i = +day.dataset.day; openDay = openDay === i ? -1 : i; render(); $(`[data-day="${i}"]`)?.focus({ preventScroll: true }); }
   const l = e.target.closest('[data-look]');
   if (l) { setLook(+l.dataset.look); $(`[data-look="${look}"]`).focus({ preventScroll: true }); }
+  if (act === 'rain') { $('#rainBody').innerHTML = rainSheet(state.wx); $('#rain').showModal(); $('#rain').scrollTop = 0; }
   if (act === 'retry') load(current);
   if (act === 'search') { openPlaces(); $('#q').focus(); }
   if (act === 'locate') locate();
@@ -332,7 +412,7 @@ function sample() {
   const N = [...Array(240).keys()], day = n => +(n % 24 >= 6 && n % 24 < 20);
   return { utc_offset_seconds: off,
     current: { temperature_2m: temp(hr), relative_humidity_2m: 58, apparent_temperature: temp(hr) - 2, is_day: day(hr), weather_code: 2, pressure_msl: 1016, wind_speed_10m: 14, wind_direction_10m: 230, wind_gusts_10m: 27 },
-    hourly: { time: N.map(n => iso(d0 + n * 36e5)), temperature_2m: N.map(temp), weather_code: N.map(n => codes[Math.floor(n / 24)]), precipitation_probability: N.map(n => prob[Math.floor(n / 24)]),
+    hourly: { time: N.map(n => iso(d0 + n * 36e5)), temperature_2m: N.map(temp), weather_code: N.map(n => codes[Math.floor(n / 24)]), precipitation_probability: N.map(n => prob[Math.floor(n / 24)]), precipitation: N.map(() => 0),
       is_day: N.map(day), visibility: N.map(() => 24000), dew_point_2m: N.map(() => 9), uv_index: N.map(n => day(n) * 6 * Math.sin((n % 24 - 6) / 14 * Math.PI)) },
     daily: { time: his.map((_, i) => iso(d0 + i * 864e5).slice(0, 10)), weather_code: codes, temperature_2m_max: his, temperature_2m_min: los, sunrise: his.map((_, i) => iso(d0 + i * 864e5 + 6 * 36e5)),
       sunset: his.map((_, i) => iso(d0 + i * 864e5 + 20 * 36e5)), uv_index_max: his.map(() => 6), precipitation_sum: [0, 0, 4.2, 12.6, 3.1, 0, 0, 0, 0, 7.4], precipitation_probability_max: prob } };
@@ -348,6 +428,7 @@ setInterval(refresh, 5 * 60e3);
 addEventListener('scroll', () => { $('#orb').style.opacity = clamp(1 - scrollY / 160, 0, 1); }, { passive: true });
 // Called by the Android back button. Returns true if there was something to close.
 window.goBack = () => {
+  if ($('#rain').open) { $('#rain').close(); return true; }
   if ($('#places').open) { $('#places').close(); return true; }
   if (openDay >= 0) { openDay = -1; render(); return true; }
   if (state?.sample && current) { load(current); return true; }
