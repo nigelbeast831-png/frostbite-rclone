@@ -10,12 +10,12 @@
 <body>
 <div id="sky" aria-hidden="true">
   <div id="orb"></div>
-  <canvas id="fx"></canvas>
   <svg id="hills" viewBox="0 0 1200 300" preserveAspectRatio="none">
     <path class="h1" d="M0 150C150 60 260 70 400 130S680 190 820 90s260-50 380 20v190H0Z"/>
     <path class="h2" d="M0 210c130-60 250-70 390-20s270 60 420 0 270-70 390-10v120H0Z"/>
     <path class="h3" d="M0 250c200-50 380-30 580 0s420 20 620-30v80H0Z"/>
   </svg>
+  <canvas id="fx"></canvas>
 </div>
 <header>
   <button id="openPlaces" class="pill">Places</button>
@@ -28,7 +28,9 @@
   <button id="locate" class="wide">Use my current location</button>
   <p id="msg" role="status"></p>
   <ul id="results"></ul>
+  <button id="preview" class="wide">Preview the weather backgrounds</button>
 </dialog>
+<script src="scene.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

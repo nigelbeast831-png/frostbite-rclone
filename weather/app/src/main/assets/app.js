@@ -74,12 +74,11 @@ const SKIES = { // top, bottom, far hill, mid hill, near hill, orb
   day: ['#1d5a9e', '#5a97cf', '#4a83b5', '#2f6595', '#1c4a75', '#ffe08a'],
   dusk: ['#3b3a78', '#d9785f', '#9a5570', '#5f3d66', '#372c52', '#ffc27a'],
   night: ['#0a1330', '#2a3c70', '#24345f', '#182449', '#0e1733', '#e6ebff'],
-  grey: ['#40566d', '#7b90a4', '#64798d', '#4b6074', '#34475a', '#e9eef2'],
+  grey: ['#3a5067', '#6c8297', '#64798d', '#4b6074', '#34475a', '#e9eef2'],
   wet: ['#25384c', '#557087', '#48617a', '#34495e', '#223344', '#c9d5df'],
-  snow: ['#4b6482', '#8ba3bd', '#b9cadb', '#d3dfea', '#eef4f9', '#f3f6fa'],
+  snow: ['#3f5876', '#6f8aa7', '#8399b0', '#93a9bf', '#a6bacd', '#f3f6fa'],
   darkgrey: ['#121a2a', '#354358', '#2d3a4e', '#202b3c', '#141c2a', '#b9c4d4'],
 };
-let fx = { type: null, parts: [] };
 function paintSky(wx) {
   const now = nowIn(wx), k = kind(wx.current.weather_code), day = wx.current.is_day;
   const d = todayIndex(wx), rise = T(wx.daily.sunrise[d]), set = T(wx.daily.sunset[d]), near = 45 * 60e3;
@@ -93,40 +92,24 @@ function paintSky(wx) {
   orb.display = open ? '' : 'none';
   orb.left = 6 + q * 88 + '%';
   orb.top = `calc(var(--top,0px) + ${44 + (1 - Math.sin(q * Math.PI)) ** 1.5 * 330}px)`;
-  startFx(k === 'rain' || k === 'storm' ? 'rain' : k === 'snow' ? 'snow' : open && !day ? 'stars' : null);
+  const c = wx.current.weather_code, a = wx.current.wind_direction_10m * Math.PI / 180;
+  // Amounts follow the reported strength; wind is how hard it blows left to right.
+  const RAIN = { 51: 60, 53: 90, 55: 130, 56: 70, 57: 120, 61: 110, 63: 190, 65: 320, 66: 110, 67: 260, 80: 120, 81: 210, 82: 340, 95: 260, 96: 320, 99: 360 };
+  const SNOW = { 71: 70, 73: 130, 75: 230, 77: 90, 85: 100, 86: 220 };
+  Scene.set({
+    wind: Math.round(-Math.sin(a) * wx.current.wind_speed_10m),
+    tint: !day ? '120,138,170' : name === 'dusk' ? '255,205,185' : open ? '255,255,255' : k === 'rain' || k === 'storm' ? '150,170,190' : '208,219,229',
+    clouds: { clear: c === 1 ? 2 : 0, partly: 5, cloud: 10, fog: 4, rain: 9, snow: 8, storm: 12 }[k],
+    soft: !day ? .85 : k === 'rain' || k === 'storm' ? .65 : .5,
+    fog: k === 'fog' ? 9 : 0, rain: RAIN[c] || 0, snow: SNOW[c] || 0, storm: k === 'storm',
+    stars: open && !day ? (k === 'clear' ? 110 : 60) : 0, rays: open && !!day,
+  });
 }
 function setSky(name) {
   const s = SKIES[name];
   ['--a', '--b', '--h1', '--h2', '--h3', '--orb'].forEach((v, i) => document.documentElement.style.setProperty(v, s[i]));
   document.querySelector('meta[name=theme-color]').content = s[0];
 }
-const still = matchMedia('(prefers-reduced-motion: reduce)');
-let raf = 0;
-function startFx(type) {
-  cancelAnimationFrame(raf);
-  const n = { rain: 90, snow: 70, stars: 80 }[type] || 0;
-  fx = { type, parts: Array.from({ length: n }, () => ({ x: Math.random(), y: Math.random(), z: .4 + Math.random() * .6 })) };
-  drawFx();
-}
-function drawFx() {
-  const c = $('#fx'), g = c.getContext('2d'), w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 2);
-  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
-  g.setTransform(r, 0, 0, r, 0, 0);
-  g.clearRect(0, 0, w, h);
-  for (const p of fx.parts) {
-    const x = p.x * w, y = p.y * h;
-    g.globalAlpha = p.z * .6;
-    if (fx.type === 'rain') {
-      g.strokeStyle = '#cfe6fa'; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 3 * p.z, y + 18 * p.z); g.stroke(); p.y += .016 * p.z; p.x -= .0006;
-    } else {
-      g.fillStyle = '#fff'; g.beginPath(); g.arc(x, fx.type === 'stars' ? y * .6 : y, fx.type === 'stars' ? p.z * 1.3 : p.z * 3, 0, 7); g.fill();
-      if (fx.type === 'snow') { p.y += .0016 * p.z; p.x += Math.sin(p.y * 12 + p.z * 9) * .0005; }
-    }
-    if (p.y > 1) { p.y = -.03; p.x = Math.random(); }
-  }
-  if ((fx.type === 'rain' || fx.type === 'snow') && !still.matches && !document.hidden) raf = requestAnimationFrame(drawFx);
-}
-
 /* ---------- data ---------- */
 const API = 'https://api.open-meteo.com/v1/forecast';
 async function getJSON(url) {
@@ -171,6 +154,10 @@ async function load(place, quiet) {
 const todayIndex = wx => Math.max(0, wx.daily.time.findLastIndex(d => T(d) <= nowIn(wx)));
 const hourIndex = wx => Math.max(0, wx.hourly.time.findLastIndex(h => T(h) <= nowIn(wx)));
 
+// Sample mode only: [label, weather code, daytime]
+const LOOKS = [['Sunny', 0, 1], ['Partly cloudy', 2, 1], ['Overcast', 3, 1], ['Rain', 63, 1], ['Heavy rain', 65, 1], ['Storm', 95, 0], ['Snow', 73, 1], ['Fog', 45, 1], ['Clear night', 0, 0]];
+let look = 1;
+function setLook(i) { look = i; Object.assign(state.wx.current, { weather_code: LOOKS[i][1], is_day: LOOKS[i][2] }); render(); }
 function render() {
   if (!state) return;
   const { wx, place, aqi } = state, c = wx.current, D = wx.daily, H = wx.hourly, t = todayIndex(wx), h = hourIndex(wx);
@@ -178,7 +165,7 @@ function render() {
   $('#unit').textContent = fahrenheit ? '°F' : '°C';
   const note = state.sample ? 'Sample data, not real weather'
     : state.stale === 'failed' ? `Couldn’t refresh. Last updated ${new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
-  const scroll = $('.hours')?.scrollLeft || 0;
+  const scroll = $('.hours')?.scrollLeft || 0, lookScroll = $('.looks')?.scrollLeft || 0;
 
   const wet = H.precipitation_probability.slice(h, h + 25).some(p => p >= 10);
   let hours = '';
@@ -201,11 +188,13 @@ function render() {
   }).join('');
 
   $('#app').innerHTML = `<section class="now"><h1>${esc(place.name)}</h1><div class="t">${deg(c.temperature_2m)}</div>
-      <p class="c">${WORDS[c.weather_code] || ''}</p><p class="c">High ${deg(D.temperature_2m_max[t])}, low ${deg(D.temperature_2m_min[t])}</p>${note ? `<p class="note">${note}</p>` : ''}</section>
+      <p class="c">${WORDS[c.weather_code] || ''}</p><p class="c">High ${deg(D.temperature_2m_max[t])}, low ${deg(D.temperature_2m_min[t])}</p>${note ? `<p class="note">${note}</p>` : ''}
+      ${state.sample ? `<div class="looks" role="group" aria-label="Preview weather">${LOOKS.map((l, i) => `<button class="pill" data-look="${i}" aria-pressed="${i === look}">${l[0]}</button>`).join('')}</div>` : ''}</section>
     <div class="grid"><section class="card full"><h2>Next 24 hours</h2><div class="hours" tabindex="0" aria-label="Hourly forecast">${hours}</div></section>
     <section class="card full days"><h2>${idx.length}-day forecast</h2>${days}</section>${tiles(wx, t, h, aqi)}</div>
     <footer>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></footer>`;
   $('.hours').scrollLeft = scroll;
+  if ($('.looks')) $('.looks').scrollLeft = lookScroll;
 }
 
 function dayDetail(wx, i) {
@@ -310,13 +299,19 @@ $('#unit').onclick = () => { fahrenheit = !fahrenheit; store.set('f', fahrenheit
 $('#app').addEventListener('click', e => {
   const day = e.target.closest('[data-day]'), act = e.target.closest('[data-do]')?.dataset.do;
   if (day) { const i = +day.dataset.day; openDay = openDay === i ? -1 : i; render(); $(`[data-day="${i}"]`)?.focus({ preventScroll: true }); }
+  const l = e.target.closest('[data-look]');
+  if (l) { setLook(+l.dataset.look); $(`[data-look="${look}"]`).focus({ preventScroll: true }); }
   if (act === 'retry') load(current);
   if (act === 'search') { openPlaces(); $('#q').focus(); }
   if (act === 'locate') locate();
-  if (act === 'sample') { loadId++; state = { place: { name: 'Sample City' }, wx: sample(), aqi: 42, at: Date.now(), sample: true }; openDay = -1; render(); }
+  if (act === 'sample') showSample();
 });
+function showSample() {
+  loadId++; state = { place: { name: 'Sample City' }, wx: sample(), aqi: 42, at: Date.now(), sample: true }; openDay = -1; setLook(1);
+}
+$('#preview').onclick = () => { $('#places').close(); showSample(); scrollTo(0, 0); };
 function welcome() {
-  startFx(null); setSky('day');
+  Scene.set({ clouds: 4, soft: .5, rays: true }); setSky('day');
   Object.assign($('#orb').style, { display: '', left: '80%', top: '14%' });
   $('#app').innerHTML = `<div class="start"><h1>Fairweather</h1><p>Pick a place to see its forecast.</p>
     <button class="wide" data-do="locate">Use my current location</button><button class="wide" data-do="search">Search for a city</button><button class="wide" data-do="sample">See it with sample data</button></div>`;
@@ -341,7 +336,7 @@ function sample() {
 $('#unit').textContent = fahrenheit ? '°F' : '°C';
 if (current) load(current); else welcome();
 const refresh = () => { if (!document.hidden && current && !state?.sample && (!state || Date.now() - state.at > 15 * 60e3)) load(current, true); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { cancelAnimationFrame(raf); drawFx(); refresh(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); } });
 setInterval(refresh, 5 * 60e3);
 // The sun belongs to the top of the page, so it fades as the cards scroll over it.
 addEventListener('scroll', () => { $('#orb').style.opacity = clamp(1 - scrollY / 160, 0, 1); }, { passive: true });
@@ -349,6 +344,6 @@ addEventListener('scroll', () => { $('#orb').style.opacity = clamp(1 - scrollY /
 window.goBack = () => {
   if ($('#places').open) { $('#places').close(); return true; }
   if (openDay >= 0) { openDay = -1; render(); return true; }
+  if (state?.sample && current) { load(current); return true; }
   return false;
 };
-addEventListener('resize', () => { cancelAnimationFrame(raf); drawFx(); });
