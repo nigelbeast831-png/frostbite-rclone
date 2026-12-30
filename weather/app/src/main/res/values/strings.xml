@@ -1,0 +1,9 @@
+<resources>
+    <string name="daily">Daily</string>
+    <string name="hourly">Hourly</string>
+    <string name="show_daily">Show daily forecast</string>
+    <string name="show_hourly">Show hourly forecast</string>
+    <string name="widget_about">Daily temperature bars or the next hours</string>
+    <string name="widget_pick">Tap to choose a city</string>
+    <string name="widget_wait">Waiting for the forecast. Tap to open.</string>
+</resources>

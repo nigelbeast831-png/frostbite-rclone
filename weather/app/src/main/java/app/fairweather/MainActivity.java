@@ -2,7 +2,10 @@ package app.fairweather;
 
 import android.Manifest;
 import android.app.Activity;
+import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -12,6 +15,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -19,6 +23,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
 import java.util.Locale;
+import org.json.JSONObject;
 
 /** Hosts the bundled UI. It is served from a private https origin because WebView only allows location on secure pages. */
 public class MainActivity extends Activity {
@@ -61,6 +66,7 @@ public class MainActivity extends Activity {
             return w;
         });
 
+        web.addJavascriptInterface(new Bridge(getApplicationContext()), "FairweatherApp");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -108,6 +114,35 @@ public class MainActivity extends Activity {
 
         setContentView(web);
         web.loadUrl(ORIGIN + "/index.html");
+    }
+
+    /** What the page may ask of Android. Only the bundled page ever loads in this WebView; links open in the browser. */
+    static final class Bridge {
+        private final Context app;
+
+        Bridge(Context app) {
+            this.app = app;
+        }
+
+        /** place is {name, lat, lon, f} or empty; forecast is the API's answer for it, or empty if unchanged. */
+        @JavascriptInterface
+        public void updateWidgets(String place, String forecast) {
+            WidgetStore store = new WidgetStore(app);
+            store.setPlace(place);
+            JSONObject p = store.place();
+            if (p != null && !forecast.isEmpty()) store.setForecast(p, forecast);
+            WeatherWidget.drawAll(app);
+        }
+
+        @JavascriptInterface
+        public boolean canAddWidget() {
+            return AppWidgetManager.getInstance(app).isRequestPinAppWidgetSupported();
+        }
+
+        @JavascriptInterface
+        public void addWidget() {
+            AppWidgetManager.getInstance(app).requestPinAppWidget(new ComponentName(app, WeatherWidget.class), null, null);
+        }
     }
 
     private boolean mayLocate() {

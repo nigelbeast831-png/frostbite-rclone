@@ -1,0 +1,11 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/art" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:contentDescription="@string/widget_about"/>
+    <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="8dp">
+        <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:fontFamily="sans-serif-medium" android:textColor="#FFFFFF" android:textSize="15dp"/>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="36dp" android:background="@drawable/widget_track" android:padding="3dp">
+            <TextView android:id="@+id/daily" style="@style/Segment" android:text="@string/daily"/>
+            <TextView android:id="@+id/hourly" style="@style/Segment" android:text="@string/hourly"/>
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="16dp" android:textColor="#FFFFFF" android:textSize="15sp" android:visibility="gone"/>
+</FrameLayout>

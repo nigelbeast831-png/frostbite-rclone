@@ -118,10 +118,13 @@ async function getJSON(url) {
   return r.json();
 }
 const same = (a, b) => a && b && a.lat === b.lat && a.lon === b.lon;
+// Home screen widgets show the city that is open here. Absent when run in a plain browser.
+const native = window.FairweatherApp;
+const tellWidgets = wx => native?.updateWidgets(current ? JSON.stringify({ name: current.name, lat: current.lat, lon: current.lon, f: fahrenheit }) : '', wx ? JSON.stringify(wx) : '');
 const cacheKey = p => `wx.${p.lat},${p.lon}`;
 async function load(place, quiet) {
   const id = ++loadId;
-  current = place; store.set('current', place);
+  current = place; store.set('current', place); tellWidgets();
   if (!quiet) {
     openDay = -1;
     const old = store.get(cacheKey(place), null);
@@ -138,6 +141,7 @@ async function load(place, quiet) {
     ]);
     if (id !== loadId) return;
     state = { place, wx, aqi: air?.current?.us_aqi ?? null, at: Date.now() };
+    tellWidgets(wx);
     store.set(cacheKey(place), { wx, aqi: state.aqi, at: state.at });
     render();
   } catch (e) {
@@ -288,14 +292,14 @@ $('#results').addEventListener('click', e => {
     const p = places[rm.dataset.rm];
     places = places.filter(x => x !== p); store.set('places', places);
     try { localStorage.removeItem('fw.' + cacheKey(p)); } catch {}
-    if (same(p, current)) { if (places[0]) load(places[0]); else { loadId++; current = null; state = null; store.set('current', null); welcome(); } }
+    if (same(p, current)) { if (places[0]) load(places[0]); else { loadId++; current = null; state = null; store.set('current', null); tellWidgets(); welcome(); } }
     openPlaces();
   }
 });
 $('#openPlaces').onclick = openPlaces;
 $('#closePlaces').onclick = () => $('#places').close();
 $('#locate').onclick = locate;
-$('#unit').onclick = () => { fahrenheit = !fahrenheit; store.set('f', fahrenheit); $('#unit').textContent = fahrenheit ? '°F' : '°C'; render(); };
+$('#unit').onclick = () => { fahrenheit = !fahrenheit; store.set('f', fahrenheit); tellWidgets(); $('#unit').textContent = fahrenheit ? '°F' : '°C'; render(); };
 $('#app').addEventListener('click', e => {
   const day = e.target.closest('[data-day]'), act = e.target.closest('[data-do]')?.dataset.do;
   if (day) { const i = +day.dataset.day; openDay = openDay === i ? -1 : i; render(); $(`[data-day="${i}"]`)?.focus({ preventScroll: true }); }
@@ -309,6 +313,8 @@ $('#app').addEventListener('click', e => {
 function showSample() {
   loadId++; state = { place: { name: 'Sample City' }, wx: sample(), aqi: 42, at: Date.now(), sample: true }; openDay = -1; setLook(1);
 }
+$('#addWidget').hidden = !native?.canAddWidget();
+$('#addWidget').onclick = () => native.addWidget();
 $('#preview').onclick = () => { $('#places').close(); showSample(); scrollTo(0, 0); };
 function welcome() {
   Scene.set({ clouds: 4, soft: .5, rays: true }); setSky('day');

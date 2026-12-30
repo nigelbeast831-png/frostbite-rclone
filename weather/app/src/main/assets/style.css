@@ -46,7 +46,7 @@ svg.i{width:30px;height:30px;display:block}
 footer{text-align:center;font-size:13px;padding-top:20px}footer a{color:inherit}
 .start{max-width:420px;margin:12vh auto 0;text-align:center}
 .start h1{font-size:40px;line-height:1.05}.start p{margin:12px 0 22px}
-.wide{display:block;width:100%;min-height:50px;margin-top:10px;border-radius:16px;background:rgba(255,255,255,.18);font-weight:600}
+.wide:not([hidden]){display:block;width:100%;min-height:50px;margin-top:10px;border-radius:16px;background:rgba(255,255,255,.18);font-weight:600}
 .start .wide{background:var(--card)}
 .start .wide:first-of-type{background:#fff;color:#14395f}
 dialog{width:min(480px,100vw);max-width:none;height:100dvh;max-height:none;margin:0 auto;border:0;padding:calc(16px + var(--top,0px)) 16px calc(24px + var(--bottom,0px));background:#12304f;color:#fff;overflow-y:auto}
